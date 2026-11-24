@@ -385,16 +385,20 @@ def controls(Enum, auto, mo, pl, tag_counts):
         label="Fraction of books held out for testing",
         show_value=True,
     )
-    balanced = mo.ui.checkbox(
-        value=True,
-        label="Balance classes (tags are rare, so weight positive examples more; not supported by the neural network)",
+    negative_sample_size = mo.ui.slider(
+        0.1,
+        1.0,
+        step=0.05,
+        value=0.8,
+        label="Fraction of training negatives to retain",
+        show_value=True,
     )
     # displayed together with the train button in the next cell
     return (
         Classifier,
-        balanced,
         classifier_select,
         classifier_shorthand,
+        negative_sample_size,
         tag_select,
         test_size,
     )
@@ -402,10 +406,10 @@ def controls(Enum, auto, mo, pl, tag_counts):
 
 @app.cell(hide_code=True)
 def train_button_control(
-    balanced,
     classifier_select,
     mo,
     model_select,
+    negative_sample_size,
     tag_select,
     test_size,
 ):
@@ -424,8 +428,13 @@ def train_button_control(
                 justify="start",
                 wrap=True,
             ),
-            test_size,
-            balanced,
+            mo.hstack(
+                [
+                    test_size,
+                    negative_sample_size,
+                ],
+                justify="start",
+            ),
             train_button,
         ]
     )
@@ -449,12 +458,13 @@ def train(
     SVC,
     StratifiedGroupKFold,
     accuracy_score,
-    balanced,
     classifier_select,
     classifier_shorthand,
     mo,
     model_select,
+    negative_sample_size,
     page_tags_df,
+    pl,
     set_run_history,
     tag_select,
     test_size,
@@ -481,6 +491,25 @@ def train(
     _split = GroupShuffleSplit(n_splits=1, test_size=test_size.value, random_state=0)
     train_idx, test_idx = next(_split.split(X, y, groups))
 
+    # Keep all training positives, but only a fraction of training negatives.
+    _positive_idx = train_idx[y[train_idx] == 1]
+    _negative_idx = train_idx[y[train_idx] == 0]
+
+    train_idx = (
+        pl.concat(
+            [
+                pl.Series(_positive_idx),
+                # use polars to sample the configured fraction
+                pl.Series(_negative_idx).sample(
+                    fraction=negative_sample_size.value,
+                    seed=0,
+                ),
+            ]
+        )
+        .sort()  # restore original row order
+        .to_numpy()
+    )
+
     _train_positive = int(y[train_idx].sum())
     _test_positive = int(y[test_idx].sum())
     _train_negative = len(train_idx) - _train_positive
@@ -494,7 +523,8 @@ def train(
                 "Pages": len(train_idx),
                 "Books": len(set(groups[train_idx])),
                 "With tag": _train_positive,
-                "Without tag": _train_negative,
+                "Negatives included": _train_negative,
+                "Excluded by sampling": len(_negative_idx) - _train_negative,
                 "Books with tag": _train_tag_books,
             },
             {
@@ -502,7 +532,8 @@ def train(
                 "Pages": len(test_idx),
                 "Books": len(set(groups[test_idx])),
                 "With tag": _test_positive,
-                "Without tag": _test_negative,
+                "Negatives included": _test_negative,
+                "Excluded by sampling": 0,
                 "Books with tag": _test_tag_books,
             },
         ],
@@ -562,7 +593,6 @@ def train(
         ),
     )
 
-    _class_weight = "balanced" if balanced.value else None
     if classifier_select.value == Classifier.SVM:
         # Indices are relative to the outer training partition passed to fit.
         # Never use outer test books to fit the SVM or calibrate its scores.
@@ -600,7 +630,7 @@ def train(
         # Each training page receives an out-of-fold score from an SVM that
         # has not seen its book; the final SVM is then fitted on all training pages.
         model = CalibratedClassifierCV(
-            SVC(kernel="rbf", class_weight=_class_weight),
+            SVC(kernel="rbf"),
             cv=_calibration_splits,
             ensemble=False,
         )
@@ -611,7 +641,6 @@ def train(
         model = RandomForestClassifier(
             n_estimators=500,
             min_samples_leaf=2,
-            class_weight=_class_weight,
             random_state=0,
         )
     with mo.status.spinner(
@@ -633,9 +662,7 @@ def train(
                     "embedding": model_select.value,
                     "tag": target_tag,
                     "classifier": classifier_shorthand(classifier_select.value),
-                    "balancing": "Not supported"
-                    if classifier_select.value == Classifier.MLP
-                    else ("On" if balanced.value else "Off"),
+                    "negative_sample": negative_sample_size.value,
                     "test_fraction": float(test_size.value),
                     "accuracy": float(accuracy),
                     "baseline": float(baseline_accuracy),
@@ -946,12 +973,10 @@ def exercises(mo):
     mo.md(r"""
     ---
 
-    <!-- TODO: adjust phrasing for 2 especially based on revisions to tag rarity handling -->
-
     ## 🟢 ِExperiment!
 
     1. Try several tags. Which are easy to learn (`flag`? `bird`?) and which are hard (`rhyme`?)? Why might a *visual* model struggle with some tags?
-    2. Turn off class balancing. What happens to accuracy for a rare tag? Is it really doing better than the baseline?
+    2. Set the fraction of training negatives to retain to 1.0 (100%), then try a smaller fraction and retrain. What happens to accuracy and the number of tagged pages found for a rare tag? Is it doing better than the baseline? The test set stays unchanged.
     3. Train the same tag with each classifier. Use the recent-runs table: which has the best accuracy? Do they make the same mistakes?
     4. Look at the false positives: are some of them pages that *should* have been tagged?
 
