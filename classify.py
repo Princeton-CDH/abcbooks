@@ -165,24 +165,24 @@ def model_select_control(ImageDataset, embeddings_file, mo):
 
 
 @app.cell(hide_code=True)
-def load_h5(embedding_configs, img_dataset, mo):
-    # Load each model once; switching models only selects an in-memory array.
-    embeddings_by_model = {
-        _label: img_dataset.load_data(features=True, paths=False, config=_config)
-        for _label, _config in embedding_configs.items()
-    }
-    mo.md(
-        f"Loaded **{len(embeddings_by_model)} embedding models** "
-        f"for **{next(iter(embeddings_by_model.values())).height:,} images**."
+def load_h5(embedding_configs, img_dataset, mo, pl):
+    # Keep all model features alongside shared image metadata.
+    feature_columns = {_label: f"features_{_label}" for _label in embedding_configs}
+    embeddings_df = img_dataset.load_data().with_columns(
+        canvas_id=pl.col.image_path.str.split("/")
+        .list.last()
+        .str.replace(r"\.jpg$", "")
     )
-    return (embeddings_by_model,)
-
-
-@app.cell
-def _(embeddings_by_model, image_metadata_df, model_select):
-    # Features share the image metadata's row order in the dataset.
-    embeddings_df = image_metadata_df.hstack(embeddings_by_model[model_select.value])
-    return (embeddings_df,)
+    for _label, _config in embedding_configs.items():
+        _features = img_dataset.load_data(features=True, paths=False, config=_config)
+        embeddings_df = embeddings_df.with_columns(
+            _features["features"].alias(feature_columns[_label])
+        )
+    mo.md(
+        f"Loaded embeddings for **{len(feature_columns)} models** "
+        f"for **{embeddings_df.height:,} images**."
+    )
+    return embeddings_df, feature_columns
 
 
 @app.cell(hide_code=True)
@@ -216,13 +216,9 @@ def load_meta(IIIFImageClient, books_file, pages_file, pl, tags_file):
 
 
 @app.cell
-def _(img_dataset, pages_df, pl, tags_df):
+def _(embeddings_df, feature_columns, pages_df, pl, tags_df):
     # Image paths and page labels do not depend on the embedding model.
-    image_metadata_df = img_dataset.load_data().with_columns(
-        canvas_id=pl.col.image_path.str.split("/")
-        .list.last()
-        .str.replace(r"\.jpg$", "")
-    )
+    image_metadata_df = embeddings_df.drop(list(feature_columns.values()))
     # one row per image: embedding row, book, page, and its list of tags
     # (null tags = page has not been tagged)
     page_metadata_df = (
@@ -237,14 +233,14 @@ def _(img_dataset, pages_df, pl, tags_df):
     )
 
     tagged_metadata_df = page_metadata_df.filter(pl.col.is_tagged)
-    return image_metadata_df, page_metadata_df, tagged_metadata_df
+    return page_metadata_df, tagged_metadata_df
 
 
 @app.cell(hide_code=True)
-def join(embeddings_df, page_metadata_df, pl):
-    # Attach the selected model's features without rebuilding metadata or controls.
+def join(embeddings_df, feature_columns, page_metadata_df, pl):
+    # Attach all model features; changing models does not rebuild these tables.
     all_pages_df = page_metadata_df.join(
-        embeddings_df.select("canvas_id", "features"),
+        embeddings_df.select("canvas_id", *feature_columns.values()),
         on="canvas_id",
         how="left",
         validate="1:1",
@@ -506,6 +502,7 @@ def train(
     book_train_idx,
     classifier_select,
     classifier_shorthand,
+    feature_columns,
     mo,
     model_select,
     negative_sample_size,
@@ -531,7 +528,7 @@ def train(
         .to_numpy()
         .astype(int)
     )
-    X = page_tags_df["features"].to_numpy()
+    X = page_tags_df[feature_columns[model_select.value]].to_numpy()
     groups = page_tags_df["book_id"].to_numpy()
 
     train_idx, test_idx = book_train_idx, book_test_idx
@@ -983,13 +980,24 @@ def predict_md(mo):
 
 
 @app.cell(hide_code=True)
-def predict_untagged(gallery, mo, model, pl, target_tag, untagged_df):
+def predict_untagged(
+    feature_columns,
+    gallery,
+    mo,
+    model,
+    model_select,
+    pl,
+    target_tag,
+    untagged_df,
+):
     if untagged_df.is_empty():
         _out = mo.md("All pages with metadata are tagged; nothing to predict.")
     else:
         untagged_preds_df = untagged_df.with_columns(
             probability=pl.Series(
-                model.predict_proba(untagged_df["features"].to_numpy())[:, 1]
+                model.predict_proba(
+                    untagged_df[feature_columns[model_select.value]].to_numpy()
+                )[:, 1]
             )
         ).sort("probability", descending=True)
         _n_flagged = (untagged_preds_df["probability"] >= 0.5).sum()
