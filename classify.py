@@ -901,13 +901,7 @@ def gallery_fn(mo, thumb_size):
     <style>
     .abc-gallery { display:flex; flex-wrap:wrap; gap:12px; position:relative; }
     .abc-item { flex:none; position:relative; }
-    .abc-thumb { display:block; width:100%; border-radius:4px; cursor:zoom-in; }
-    .abc-pop { display:none; position:absolute; top:0; left:100%; margin-left:8px; z-index:1000;
-      width:500px; max-width:60vw; background:var(--background, white); padding:4px;
-      border:1px solid #ccc; border-radius:6px; box-shadow:0 4px 16px rgba(0,0,0,.3); pointer-events:none; }
-    .abc-pop img { width:100%; display:block; }
-    .abc-item:hover .abc-pop { display:block; }
-    .abc-item.abc-right .abc-pop { left:auto; right:100%; margin-left:0; margin-right:8px; }
+    .abc-thumb { display:block; width:100%; border-radius:4px; }
     .abc-bar { height:6px; background:#e5e7eb; border-radius:3px; overflow:hidden; margin-top:4px; }
     .abc-bar > div { height:100%; }
     .abc-caption { font-size:0.8em; line-height:1.3; margin-top:2px; }
@@ -927,17 +921,15 @@ def gallery_fn(mo, thumb_size):
     def gallery(df, title):
         """Thumbnails with title and predicted probability for each page.
 
-        Hover a thumbnail to see a larger version; the bar shows prediction strength.
+        The bar shows prediction strength.
         """
         _w = thumb_size.value
         _items = []
-        for _i, r in enumerate(df.iter_rows(named=True)):
+        for r in df.iter_rows(named=True):
             _p = r["probability"]
-            _side = " abc-right" if _i % 4 >= 2 else ""
             _items.append(
-                f'<div class="abc-item{_side}" style="width:{_w}px">'
+                f'<div class="abc-item" style="width:{_w}px">'
                 f'<img class="abc-thumb" src="{r["thumbnail"]}" loading="lazy">'
-                f'<div class="abc-pop"><img src="{r["thumbnail"]}"></div>'
                 f'<div class="abc-bar" title="p={_p:.2f}"><div style="width:{_p * 100:.0f}%;background:{_prob_color(_p)}"></div></div>'
                 f'<div class="abc-caption">{r["title"]}<br>{r["label"] or ""}<br><b>p={_p:.2f}</b></div>'
                 "</div>"
@@ -1037,7 +1029,7 @@ def predict_untagged(
                     f"The model suggests `{target_tag}` for **{_n_flagged:,}** of "
                     f"{untagged_df.height:,} untagged pages (p ≥ 0.5). "
                     f"{_candidates.height:,} pages have a non-zero probability. "
-                    "The colored bar shows prediction strength; hover a page to enlarge it."
+                    "The colored bar shows prediction strength."
                 ),
                 gallery(
                     _candidates.head(12),
