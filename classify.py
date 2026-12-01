@@ -378,19 +378,19 @@ def controls(Enum, auto, mo, pl, tag_counts):
         label="Classifier",
     )
     test_size = mo.ui.slider(
-        0.1,
-        0.5,
-        step=0.05,
-        value=0.25,
-        label="Fraction of books held out for testing",
+        10,
+        50,
+        step=5,
+        value=25,
+        label="% books held out for testing",
         show_value=True,
     )
     negative_sample_size = mo.ui.slider(
-        0.1,
-        1.0,
-        step=0.05,
-        value=0.8,
-        label="Fraction of training negatives to retain",
+        10,
+        100,
+        step=5,
+        value=80,
+        label="% training negatives to retain",
         show_value=True,
     )
     # displayed together with the train button in the next cell
@@ -404,12 +404,28 @@ def controls(Enum, auto, mo, pl, tag_counts):
     )
 
 
+@app.cell
+def _(GroupShuffleSplit, page_tags_df, test_size):
+    # Split once by book; reuse these page indices for previews and training.
+    _book_groups = page_tags_df["book_id"].to_numpy()
+    _split = GroupShuffleSplit(
+        n_splits=1, test_size=test_size.value / 100, random_state=0
+    )
+    book_train_idx, book_test_idx = next(
+        _split.split(_book_groups, groups=_book_groups)
+    )
+    return book_test_idx, book_train_idx
+
+
 @app.cell(hide_code=True)
 def train_button_control(
+    book_test_idx,
+    book_train_idx,
     classifier_select,
     mo,
     model_select,
     negative_sample_size,
+    page_tags_df,
     tag_select,
     test_size,
 ):
@@ -421,6 +437,23 @@ def train_button_control(
         disabled=not tag_select.value,
         tooltip="Choose at least one tag first" if not tag_select.value else None,
     )
+    # Page counts reuse the shared book split.
+    _test_report = f"{len(book_test_idx):,} test / {len(book_train_idx):,} train pages"
+    if tag_select.value:
+        _is_tagged = (
+            page_tags_df["tags"]
+            .list.set_intersection(sorted(tag_select.value))
+            .list.len()
+            .gt(0)
+            .to_numpy()[book_train_idx]
+        )
+        _positives = int(_is_tagged.sum())
+        _negatives_kept = int(
+            (len(book_train_idx) - _positives) * negative_sample_size.value / 100
+        )
+        _negative_report = f"{_positives + _negatives_kept:,} train pages"
+    else:
+        _negative_report = ""
     mo.vstack(
         [
             mo.hstack(
@@ -430,8 +463,14 @@ def train_button_control(
             ),
             mo.hstack(
                 [
-                    test_size,
-                    negative_sample_size,
+                    mo.hstack([test_size, mo.md(f"_{_test_report}_")], justify="start"),
+                    mo.hstack(
+                        [
+                            negative_sample_size,
+                            mo.md(f"_{_negative_report}_") if _negative_report else "",
+                        ],
+                        justify="start",
+                    ),
                 ],
                 justify="start",
             ),
@@ -452,12 +491,13 @@ def run_history(mo):
 def train(
     CalibratedClassifierCV,
     Classifier,
-    GroupShuffleSplit,
     MLPClassifier,
     RandomForestClassifier,
     SVC,
     StratifiedGroupKFold,
     accuracy_score,
+    book_test_idx,
+    book_train_idx,
     classifier_select,
     classifier_shorthand,
     mo,
@@ -488,8 +528,7 @@ def train(
     X = page_tags_df["features"].to_numpy()
     groups = page_tags_df["book_id"].to_numpy()
 
-    _split = GroupShuffleSplit(n_splits=1, test_size=test_size.value, random_state=0)
-    train_idx, test_idx = next(_split.split(X, y, groups))
+    train_idx, test_idx = book_train_idx, book_test_idx
 
     # Keep all training positives, but only a fraction of training negatives.
     _positive_idx = train_idx[y[train_idx] == 1]
@@ -501,7 +540,7 @@ def train(
                 pl.Series(_positive_idx),
                 # use polars to sample the configured fraction
                 pl.Series(_negative_idx).sample(
-                    fraction=negative_sample_size.value,
+                    fraction=negative_sample_size.value / 100,
                     seed=0,
                 ),
             ]
@@ -572,7 +611,7 @@ def train(
             mo.callout(
                 mo.md(
                     _warning
-                    + " Try another tag or change the fraction of books held out."
+                    + " Try another tag or change the percent of books held out."
                 ),
                 kind="warn",
             )
@@ -586,7 +625,7 @@ def train(
                 _split_report,
                 mo.callout(
                     "Training needs pages both with and without the recorded tag. "
-                    "Try another tag or change the fraction of books held out.",
+                    "Try another tag or change the percent of books held out.",
                     kind="warn",
                 ),
             ]
@@ -662,8 +701,8 @@ def train(
                     "embedding": model_select.value,
                     "tag": target_tag,
                     "classifier": classifier_shorthand(classifier_select.value),
-                    "negative_sample": negative_sample_size.value,
-                    "test_fraction": float(test_size.value),
+                    "negative_sample": negative_sample_size.value / 100,
+                    "test_fraction": test_size.value / 100,
                     "accuracy": float(accuracy),
                     "baseline": float(baseline_accuracy),
                 }
@@ -976,7 +1015,7 @@ def exercises(mo):
     ## 🟢 ِExperiment!
 
     1. Try several tags. Which are easy to learn (`flag`? `bird`?) and which are hard (`rhyme`?)? Why might a *visual* model struggle with some tags?
-    2. Set the fraction of training negatives to retain to 1.0 (100%), then try a smaller fraction and retrain. What happens to accuracy and the number of tagged pages found for a rare tag? Is it doing better than the baseline? The test set stays unchanged.
+    2. Set the percent of training negatives to retain to 100%, then try a smaller percent and retrain. What happens to accuracy and the number of tagged pages found for a rare tag? Is it doing better than the baseline? The test set stays unchanged.
     3. Train the same tag with each classifier. Use the recent-runs table: which has the best accuracy? Do they make the same mistakes?
     4. Look at the false positives: are some of them pages that *should* have been tagged?
 
