@@ -937,7 +937,7 @@ def gallery_fn(mo, thumb_size):
         _body = "".join(_items) if _items else "<em>No pages to show.</em>"
         return mo.vstack(
             [
-                mo.md(f"### {title}"),
+                *([mo.md(f"### {title}")] if title else []),
                 mo.Html(_gallery_css + f'<div class="abc-gallery">{_body}</div>'),
             ]
         )
@@ -945,18 +945,26 @@ def gallery_fn(mo, thumb_size):
     return (gallery,)
 
 
+@app.cell
+def _(gallery, mo, results_df, target_tag):
+    mo.vstack(
+        [
+            mo.md("## Most confident"),
+            mo.md(
+                f"The 12 pages with the highest predicted probability of '{target_tag}'; "
+                "the classification cutoff is p ≥ 0.5."
+            ),
+            gallery(
+                results_df.sort("probability", descending=True).head(12),
+                "",
+            ),
+        ]
+    )
+    return
+
+
 @app.cell(hide_code=True)
-def examples(
-    gallery,
-    mo,
-    page_tags_df,
-    pl,
-    preds,
-    probs,
-    target_tag,
-    test_idx,
-    y,
-):
+def examples(gallery, mo, page_tags_df, pl, preds, probs, test_idx, y):
     results_df = page_tags_df[test_idx].with_columns(
         probability=pl.Series(probs),
         actual=pl.Series(y[test_idx]),
@@ -965,9 +973,11 @@ def examples(
 
     mo.ui.tabs(
         {
-            "Most confident": gallery(
-                results_df.sort("probability", descending=True).head(12),
-                f"Highest predicted probability of '{target_tag}'",
+            "True positives": gallery(
+                results_df.filter((pl.col.predicted == 1) & (pl.col.actual == 1))
+                .sort("probability", descending=True)
+                .head(12),
+                "Tagged and correctly predicted",
             ),
             "False positives": gallery(
                 results_df.filter((pl.col.predicted == 1) & (pl.col.actual == 0))
@@ -983,7 +993,7 @@ def examples(
             ),
         }
     )
-    return
+    return (results_df,)
 
 
 @app.cell(hide_code=True)
