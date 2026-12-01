@@ -888,10 +888,16 @@ def thumb_size_control(mo):
         500,
         step=25,
         value=200,
-        label="Thumbnail size (px)",
+        label="",
         show_value=True,
+        full_width=True,
     )
-    thumb_size
+    mo.sidebar(
+        mo.vstack(
+            [mo.md("### Gallery controls"), mo.md("Thumbnail size (px)"), thumb_size]
+        ).style({"width": "100%", "min-width": "0", "overflow": "hidden"}),
+        width="220px",
+    )
     return (thumb_size,)
 
 
