@@ -945,14 +945,13 @@ def gallery_fn(mo, thumb_size):
     return (gallery,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(gallery, mo, results_df, target_tag):
     mo.vstack(
         [
             mo.md("## Most confident"),
             mo.md(
-                f"The 12 pages with the highest predicted probability of '{target_tag}'; "
-                "the classification cutoff is p ≥ 0.5."
+                f"12 pages with the highest predicted probability of **{target_tag}** (cutoff of p ≥ 0.5)."
             ),
             gallery(
                 results_df.sort("probability", descending=True).head(12),
@@ -997,14 +996,15 @@ def examples(gallery, mo, page_tags_df, pl, preds, probs, test_idx, y):
 
 
 @app.cell(hide_code=True)
-def predict_md(mo):
-    mo.md(r"""
+def predict_md(mo, target_tag):
+    mo.md(f"""
     ---
 
-    ## Suggest tags for untagged pages
+    ## Untagged pages
 
-    Pages that were never tagged have no labels, so we left them out of training and
-    evaluation. Now we can use the model to suggest which of them might have the tag.
+    Pages that do not have any tags were left out of training and evaluation.
+
+    Now we can use the trained model to predict which of them should be tagged as **{target_tag}**.
     """)
     return
 
