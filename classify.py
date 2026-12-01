@@ -165,21 +165,23 @@ def model_select_control(ImageDataset, embeddings_file, mo):
 
 
 @app.cell(hide_code=True)
-def load_h5(embedding_configs, img_dataset, mo, model_select, pl):
-    embeddings_df = img_dataset.load_data(
-        features=True, config=embedding_configs[model_select.value]
-    )  # includes image paths by default
-
-    embeddings_df = embeddings_df.with_columns(
-        # extract canvas id from filenames used to create the dataset
-        canvas_id=pl.col.image_path.str.split("/")
-        .list.last()
-        .str.replace(r"\.jpg$", ""),
-    )
-
+def load_h5(embedding_configs, img_dataset, mo):
+    # Load each model once; switching models only selects an in-memory array.
+    embeddings_by_model = {
+        _label: img_dataset.load_data(features=True, paths=False, config=_config)
+        for _label, _config in embedding_configs.items()
+    }
     mo.md(
-        f"The notebook has now loaded `{model_select.value}` features for **{embeddings_df.shape[0]:,} images**."
+        f"Loaded **{len(embeddings_by_model)} embedding models** "
+        f"for **{next(iter(embeddings_by_model.values())).height:,} images**."
     )
+    return (embeddings_by_model,)
+
+
+@app.cell
+def _(embeddings_by_model, image_metadata_df, model_select):
+    # Features share the image metadata's row order in the dataset.
+    embeddings_df = image_metadata_df.hstack(embeddings_by_model[model_select.value])
     return (embeddings_df,)
 
 
@@ -213,12 +215,18 @@ def load_meta(IIIFImageClient, books_file, pages_file, pl, tags_file):
     return pages_df, tags_df
 
 
-@app.cell(hide_code=True)
-def join(embeddings_df, pages_df, pl, tags_df):
+@app.cell
+def _(img_dataset, pages_df, pl, tags_df):
+    # Image paths and page labels do not depend on the embedding model.
+    image_metadata_df = img_dataset.load_data().with_columns(
+        canvas_id=pl.col.image_path.str.split("/")
+        .list.last()
+        .str.replace(r"\.jpg$", "")
+    )
     # one row per image: embedding row, book, page, and its list of tags
     # (null tags = page has not been tagged)
-    all_pages_df = (
-        embeddings_df.join(pages_df, on="canvas_id", how="inner")
+    page_metadata_df = (
+        image_metadata_df.join(pages_df, on="canvas_id", how="inner")
         .join(
             tags_df.group_by("page_id").agg(tags=pl.col.tag),
             on="page_id",
@@ -227,24 +235,22 @@ def join(embeddings_df, pages_df, pl, tags_df):
         .with_columns(is_tagged=pl.col.tags.is_not_null())
         .sort("canvas_id")
     )
-    # tagged pages have known labels: use them for training and evaluation
+
+    tagged_metadata_df = page_metadata_df.filter(pl.col.is_tagged)
+    return image_metadata_df, page_metadata_df, tagged_metadata_df
+
+
+@app.cell(hide_code=True)
+def join(embeddings_df, page_metadata_df, pl):
+    # Attach the selected model's features without rebuilding metadata or controls.
+    all_pages_df = page_metadata_df.join(
+        embeddings_df.select("canvas_id", "features"),
+        on="canvas_id",
+        how="left",
+        validate="1:1",
+    ).sort("canvas_id")
     page_tags_df = all_pages_df.filter(pl.col.is_tagged)
     untagged_df = all_pages_df.filter(~pl.col.is_tagged)
-    # mo.vstack(
-    #     [
-    #         mo.md(
-    #             f"**{all_pages_df.height:,}** of {embeddings_df.height:,} images have page metadata, "
-    #             f"from **{all_pages_df['book_id'].n_unique()}** books: "
-    #             f"**{page_tags_df.height:,}** tagged, **{untagged_df.height:,}** untagged."
-    #         ),
-    #         all_pages_df.with_columns(tags=pl.col.tags.list.join(", ")).select(
-    #             "thumbnail",
-    #             "title",
-    #             "label",
-    #             "tags",
-    #         ),
-    #     ]
-    # )
     return page_tags_df, untagged_df
 
 
@@ -261,9 +267,9 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def tag_counts(mo, page_tags_df, pl):
+def tag_counts(mo, pl, tagged_metadata_df):
     tag_counts = (
-        page_tags_df.explode("tags")
+        tagged_metadata_df.explode("tags")
         .group_by(tag="tags")
         .agg(pages=pl.len(), books=pl.col.book_id.n_unique())
         .with_columns(
@@ -405,9 +411,9 @@ def controls(Enum, auto, mo, pl, tag_counts):
 
 
 @app.cell
-def _(GroupShuffleSplit, page_tags_df, test_size):
+def _(GroupShuffleSplit, tagged_metadata_df, test_size):
     # Split once by book; reuse these page indices for previews and training.
-    _book_groups = page_tags_df["book_id"].to_numpy()
+    _book_groups = tagged_metadata_df["book_id"].to_numpy()
     _split = GroupShuffleSplit(
         n_splits=1, test_size=test_size.value / 100, random_state=0
     )
@@ -425,8 +431,8 @@ def train_button_control(
     mo,
     model_select,
     negative_sample_size,
-    page_tags_df,
     tag_select,
+    tagged_metadata_df,
     test_size,
 ):
     # separate cell so the button is re-created (and enabled) when a tag is chosen;
@@ -441,7 +447,7 @@ def train_button_control(
     _test_report = f"{len(book_test_idx):,} test / {len(book_train_idx):,} train pages"
     if tag_select.value:
         _is_tagged = (
-            page_tags_df["tags"]
+            tagged_metadata_df["tags"]
             .list.set_intersection(sorted(tag_select.value))
             .list.len()
             .gt(0)
