@@ -389,14 +389,8 @@ def controls(Enum, auto, mo, pl, tag_counts):
         label="% negatives to retain",
         show_value=True,
     )
-    test_size = mo.ui.slider(
-        10,
-        50,
-        step=5,
-        value=25,
-        label="% books held out for testing",
-        show_value=True,
-    )
+    # fraction of books held out for testing
+    test_size = 0.2
     # displayed together with the train button in the next cell
     return (
         Classifier,
@@ -452,9 +446,7 @@ def sampling_helpers(GroupShuffleSplit, pl):
         _book_groups = tag_flags_df.join(
             pl.DataFrame({"idx": pooled_idx}), on="idx", how="semi"
         ).get_column("book_id")
-        _split = GroupShuffleSplit(
-            n_splits=1, test_size=test_size.value / 100, random_state=0
-        )
+        _split = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=0)
         _train, _ = next(_split.split(_book_groups, groups=_book_groups))
         return len(_train), len(_book_groups) - len(_train)
 
@@ -487,11 +479,13 @@ def train_button_control(
         _tagged_count = int(tag_flags_df["tagged"].sum())
         _tag_report = (
             f"{_tagged_count:,} pages have "
-            f"{'this tag' if len(tag_select.value) == 1 else 'these tags'}. {int(tagged_count)-int(_tagged_count):,} tagged pages don't have {'this tag' if len(tag_select.value) == 1 else 'these tags'}."
+            f"{'this tag' if len(tag_select.value) == 1 else 'these tags'}. {int(tagged_count) - int(_tagged_count):,} tagged pages don't have {'this tag' if len(tag_select.value) == 1 else 'these tags'}."
         )
         _pooled_idx = sample_negatives(tag_flags_df, negative_sample_size)
         _train_count, _test_count = preview_split(_pooled_idx, tag_flags_df, test_size)
-        _negative_report = f"{len(_pooled_idx)-_tagged_count:,} negative samples selected"
+        _negative_report = (
+            f"{len(_pooled_idx) - _tagged_count:,} negative samples selected"
+        )
         _test_report = f"≈{_test_count:,} test / {_train_count:,} train pages"
     else:
         _tag_report = ""
@@ -499,7 +493,9 @@ def train_button_control(
         _test_report = ""
     mo.vstack(
         [
-            mo.md(f"_{_tag_report}_") if _tag_report else mo.md("_Select at least one tag to get started!_"),
+            mo.md(f"_{_tag_report}_")
+            if _tag_report
+            else mo.md("_Select at least one tag to get started!_"),
             mo.hstack(
                 [
                     tag_select,
@@ -518,7 +514,7 @@ def train_button_control(
                         ],
                         justify="start",
                     ),
-                    mo.hstack([test_size, mo.md(f"_{_test_report}_")], justify="start"),
+                    mo.md(f"_{_test_report}_"),
                 ],
                 justify="start",
             ),
@@ -588,9 +584,7 @@ def train(
 
     # Split the sampled pool by book, never placing one book in both sets.
     _pool_groups = groups[_pool_idx]
-    _split = GroupShuffleSplit(
-        n_splits=1, test_size=test_size.value / 100, random_state=0
-    )
+    _split = GroupShuffleSplit(n_splits=1, test_size=test_size, random_state=0)
     train_idx, test_idx = next(_split.split(_pool_groups, groups=_pool_groups))
     # Map positions within the pool back to page_tags_df rows.
     train_idx, test_idx = _pool_idx[train_idx], _pool_idx[test_idx]
@@ -658,11 +652,7 @@ def train(
         [_split_summary]
         + [
             mo.callout(
-                mo.md(
-                    _warning
-                    + " Try another tag, or change the negative sampling or the"
-                    " percent of books held out."
-                ),
+                mo.md(_warning + " Try another tag, or change the negative sampling."),
                 kind="warn",
             )
             for _warning in _warnings
@@ -675,8 +665,7 @@ def train(
                 _split_report,
                 mo.callout(
                     "Training needs pages both with and without the recorded tag. "
-                    "Try another tag, or change the negative sampling or the "
-                    "percent of books held out.",
+                    "Try another tag, or change the negative sampling.",
                     kind="warn",
                 ),
             ]
@@ -710,7 +699,7 @@ def train(
                     mo.callout(
                         "The SVM needs examples with and without the recorded tag "
                         "spread across enough training books to estimate its scores "
-                        "on separate books. Try another tag, hold out fewer books, "
+                        "on separate books. Try another tag "
                         "or choose a different classifier.",
                         kind="warn",
                     ),
@@ -753,7 +742,7 @@ def train(
                     "tag": target_tag,
                     "classifier": classifier_shorthand(classifier_select.value),
                     "negative_sample": negative_sample_size.value / 100,
-                    "test_fraction": test_size.value / 100,
+                    "test_fraction": test_size,
                     "accuracy": float(accuracy),
                     "baseline": float(baseline_accuracy),
                 }
