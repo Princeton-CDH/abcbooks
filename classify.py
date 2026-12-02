@@ -134,7 +134,7 @@ def _(embeddings_df, mo, page_tags_df, untagged_df):
     - [**DINOv2**](https://ai.meta.com/blog/dino-v2-computer-vision-self-supervised-learning/): This model was trained to look at the visual structure of images (shapes, textures, objects) without needing text instructions.
     - [**SigLIP**](https://huggingface.co/docs/transformers/model_doc/siglip): This model was trained to understand the relationship between images and language. It is specifically designed to align visual features with human words.
     """)
-    return
+    return (tagged_count,)
 
 
 @app.cell(hide_code=True)
@@ -321,7 +321,10 @@ def pick_md(mo):
     /// details | Technical notes...
 
     Every tagged page is labeled **1** if it
-    has **any** selected tag and **0** otherwise, and we fit the classifier on the embeddings. We split train/test **by book**, not by page: pages from the same book share a style,
+    has **any** selected tag and **0** otherwise, and we fit the classifier on the embeddings.
+    Before splitting, we keep only a share of the pages **without** the selected tag(s)
+    (sampled within each book, so both sets keep a mix of books). We then split train/test
+    **by book**, not by page: pages from the same book share a style,
     so testing on a book the model has seen would make it look better than it really is.
 
     ///
@@ -378,20 +381,20 @@ def controls(Enum, auto, mo, pl, tag_counts):
         value=classifier_labels[Classifier.RANDOMFOREST],
         label="Classifier",
     )
+    negative_sample_size = mo.ui.slider(
+        10,
+        100,
+        step=5,
+        value=100,
+        label="% negatives to retain",
+        show_value=True,
+    )
     test_size = mo.ui.slider(
         10,
         50,
         step=5,
         value=25,
         label="% books held out for testing",
-        show_value=True,
-    )
-    negative_sample_size = mo.ui.slider(
-        10,
-        100,
-        step=5,
-        value=80,
-        label="% training negatives to retain",
         show_value=True,
     )
     # displayed together with the train button in the next cell
@@ -406,28 +409,69 @@ def controls(Enum, auto, mo, pl, tag_counts):
 
 
 @app.cell(hide_code=True)
-def _(GroupShuffleSplit, tagged_metadata_df, test_size):
-    # Split once by book; reuse these page indices for previews and training.
-    _book_groups = tagged_metadata_df["book_id"].to_numpy()
-    _split = GroupShuffleSplit(
-        n_splits=1, test_size=test_size.value / 100, random_state=0
+def tag_flags_df(pl, tag_select, tagged_metadata_df):
+    # Row position, book, and whether each tagged page has any selected tag.
+    # Row order matches page_tags_df (both sorted by canvas_id), so row
+    # positions are valid indices into it.
+    tag_flags_df = tagged_metadata_df.select(
+        pl.arange(0, tagged_metadata_df.height).alias("idx"),
+        "book_id",
+        tagged=pl.col("tags")
+        .list.set_intersection(sorted(tag_select.value))
+        .list.len()
+        .gt(0),
     )
-    book_train_idx, book_test_idx = next(
-        _split.split(_book_groups, groups=_book_groups)
-    )
-    return book_test_idx, book_train_idx
+    return (tag_flags_df,)
+
+
+@app.cell(hide_code=True)
+def sampling_helpers(GroupShuffleSplit, pl):
+    def sample_negatives(tag_flags_df, negative_sample_size):
+        """Selected-tag positives plus a book-stratified sample of the rest.
+
+        Every book keeps the same share of its negatives (at least one), so
+        the sampled pool spans the same books as the full tagged set. Shared
+        by the control preview and the train cell so both match.
+        """
+        _positives = tag_flags_df.filter(pl.col("tagged")).get_column("idx")
+        _share = negative_sample_size.value / 100
+        _negatives = (
+            tag_flags_df.filter(~pl.col("tagged"))
+            .group_by("book_id")
+            .map_groups(
+                lambda _book: _book.head(
+                    max(1, round(_book.height * _share))  # at least one per book
+                )
+            )
+            .get_column("idx")
+        )
+        return pl.concat([_positives, _negatives]).sort().to_numpy()
+
+    def preview_split(pooled_idx, tag_flags_df, test_size):
+        """Approximate train/test sizes for the preview, reusing the sampling."""
+        _book_groups = tag_flags_df.join(
+            pl.DataFrame({"idx": pooled_idx}), on="idx", how="semi"
+        ).get_column("book_id")
+        _split = GroupShuffleSplit(
+            n_splits=1, test_size=test_size.value / 100, random_state=0
+        )
+        _train, _ = next(_split.split(_book_groups, groups=_book_groups))
+        return len(_train), len(_book_groups) - len(_train)
+
+    return preview_split, sample_negatives
 
 
 @app.cell(hide_code=True)
 def train_button_control(
-    book_test_idx,
-    book_train_idx,
     classifier_select,
     mo,
     model_select,
     negative_sample_size,
+    preview_split,
+    sample_negatives,
+    tag_flags_df,
     tag_select,
-    tagged_metadata_df,
+    tagged_count,
     test_size,
 ):
     # separate cell so the button is re-created (and enabled) when a tag is chosen;
@@ -438,33 +482,35 @@ def train_button_control(
         disabled=not tag_select.value,
         tooltip="Choose at least one tag first" if not tag_select.value else None,
     )
-    # Page counts reuse the shared book split.
-    _test_report = f"{len(book_test_idx):,} test / {len(book_train_idx):,} train pages"
+    # Page counts preview the sampled pool and its book split.
     if tag_select.value:
-        _is_tagged = (
-            tagged_metadata_df["tags"]
-            .list.set_intersection(sorted(tag_select.value))
-            .list.len()
-            .gt(0)
-            .to_numpy()[book_train_idx]
+        _tagged_count = int(tag_flags_df["tagged"].sum())
+        _tag_report = (
+            f"{_tagged_count:,} pages have "
+            f"{'this tag' if len(tag_select.value) == 1 else 'these tags'}. {int(tagged_count)-int(_tagged_count):,} tagged pages don't have {'this tag' if len(tag_select.value) == 1 else 'these tags'}."
         )
-        _positives = int(_is_tagged.sum())
-        _negatives_kept = int(
-            (len(book_train_idx) - _positives) * negative_sample_size.value / 100
-        )
-        _negative_report = f"{_positives + _negatives_kept:,} train pages"
+        _pooled_idx = sample_negatives(tag_flags_df, negative_sample_size)
+        _train_count, _test_count = preview_split(_pooled_idx, tag_flags_df, test_size)
+        _negative_report = f"{len(_pooled_idx)-_tagged_count:,} negative samples selected"
+        _test_report = f"≈{_test_count:,} test / {_train_count:,} train pages"
     else:
+        _tag_report = ""
         _negative_report = ""
+        _test_report = ""
     mo.vstack(
         [
+            mo.md(f"_{_tag_report}_") if _tag_report else mo.md("_Select at least one tag to get started!_"),
             mo.hstack(
-                [tag_select, classifier_select, model_select],
+                [
+                    tag_select,
+                    classifier_select,
+                    model_select,
+                ],
                 justify="start",
                 wrap=True,
             ),
             mo.hstack(
                 [
-                    mo.hstack([test_size, mo.md(f"_{_test_report}_")], justify="start"),
                     mo.hstack(
                         [
                             negative_sample_size,
@@ -472,6 +518,7 @@ def train_button_control(
                         ],
                         justify="start",
                     ),
+                    mo.hstack([test_size, mo.md(f"_{_test_report}_")], justify="start"),
                 ],
                 justify="start",
             ),
@@ -479,6 +526,11 @@ def train_button_control(
         ]
     )
     return (train_button,)
+
+
+@app.cell
+def _():
+    return
 
 
 @app.cell(hide_code=True)
@@ -492,13 +544,12 @@ def run_history(mo):
 def train(
     CalibratedClassifierCV,
     Classifier,
+    GroupShuffleSplit,
     MLPClassifier,
     RandomForestClassifier,
     SVC,
     StratifiedGroupKFold,
     accuracy_score,
-    book_test_idx,
-    book_train_idx,
     classifier_select,
     classifier_shorthand,
     feature_columns,
@@ -506,8 +557,9 @@ def train(
     model_select,
     negative_sample_size,
     page_tags_df,
-    pl,
+    sample_negatives,
     set_run_history,
+    tag_flags_df,
     tag_select,
     test_size,
     train_button,
@@ -530,31 +582,24 @@ def train(
     X = page_tags_df[feature_columns[model_select.value]].to_numpy()
     groups = page_tags_df["book_id"].to_numpy()
 
-    train_idx, test_idx = book_train_idx, book_test_idx
+    # Keep all positives, but only a share of the negatives, sampled within
+    # each book; sample the full pool so the test set matches the training mix.
+    _pool_idx = sample_negatives(tag_flags_df, negative_sample_size)
 
-    # Keep all training positives, but only a fraction of training negatives.
-    _positive_idx = train_idx[y[train_idx] == 1]
-    _negative_idx = train_idx[y[train_idx] == 0]
-
-    train_idx = (
-        pl.concat(
-            [
-                pl.Series(_positive_idx),
-                # use polars to sample the configured fraction
-                pl.Series(_negative_idx).sample(
-                    fraction=negative_sample_size.value / 100,
-                    seed=0,
-                ),
-            ]
-        )
-        .sort()  # restore original row order
-        .to_numpy()
+    # Split the sampled pool by book, never placing one book in both sets.
+    _pool_groups = groups[_pool_idx]
+    _split = GroupShuffleSplit(
+        n_splits=1, test_size=test_size.value / 100, random_state=0
     )
+    train_idx, test_idx = next(_split.split(_pool_groups, groups=_pool_groups))
+    # Map positions within the pool back to page_tags_df rows.
+    train_idx, test_idx = _pool_idx[train_idx], _pool_idx[test_idx]
 
     _train_positive = int(y[train_idx].sum())
     _test_positive = int(y[test_idx].sum())
     _train_negative = len(train_idx) - _train_positive
     _test_negative = len(test_idx) - _test_positive
+    _pool_negative = len(_pool_idx) - _train_positive - _test_positive
     _train_tag_books = len(set(groups[train_idx][y[train_idx] == 1]))
     _test_tag_books = len(set(groups[test_idx][y[test_idx] == 1]))
     _split_summary = mo.ui.table(
@@ -565,7 +610,9 @@ def train(
                 "Books": len(set(groups[train_idx])),
                 "With tag": _train_positive,
                 "Negatives included": _train_negative,
-                "Excluded by sampling": len(_negative_idx) - _train_negative,
+                "Excluded by sampling": _pool_negative
+                - _train_negative
+                - _test_negative,
                 "Books with tag": _train_tag_books,
             },
             {
@@ -613,7 +660,8 @@ def train(
             mo.callout(
                 mo.md(
                     _warning
-                    + " Try another tag or change the percent of books held out."
+                    + " Try another tag, or change the negative sampling or the"
+                    " percent of books held out."
                 ),
                 kind="warn",
             )
@@ -627,7 +675,8 @@ def train(
                 _split_report,
                 mo.callout(
                     "Training needs pages both with and without the recorded tag. "
-                    "Try another tag or change the percent of books held out.",
+                    "Try another tag, or change the negative sampling or the "
+                    "percent of books held out.",
                     kind="warn",
                 ),
             ]
@@ -824,7 +873,8 @@ def run_history_table(get_run_history, mo, pl):
         [
             mo.md("""### Recent runs
             The table keeps your last 10 training runs so you can compare tags and classifiers.
-            For a fair comparison of classifiers, keep the tag, embedding model, and test fraction the same.
+            For a fair comparison of classifiers, keep the tag, embedding model, negative
+            sampling, and test fraction the same.
             Note: a higher reported accuracy on a different tag or test set does not necessarily mean a better classifier!
             """),
             pl.DataFrame(list(reversed(_runs)))
@@ -1028,7 +1078,7 @@ def exercises(mo):
     ## 🟢 ِExperiment!
 
     1. Try several tags. Which are easy to learn (`flag`? `bird`?) and which are hard (`rhyme`?)? Why might a *visual* model struggle with some tags?
-    2. Set the percent of training negatives to retain to 100%, then try a smaller percent and retrain. What happens to accuracy and the number of tagged pages found for a rare tag? Is it doing better than the baseline? The test set stays unchanged.
+    2. Set the percent of negatives to retain to 100%, then try a smaller percent and retrain. Negative sampling happens before the train/test split, so the test set changes too. What happens to accuracy and the number of tagged pages found for a rare tag? Is it doing better than the baseline?
     3. Train the same tag with each classifier. Use the recent-runs table: which has the best accuracy? Do they make the same mistakes?
     4. Look at the false positives: are some of them pages that *should* have been tagged?
 
