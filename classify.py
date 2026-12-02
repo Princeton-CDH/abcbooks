@@ -723,7 +723,6 @@ def train(
                     "tag": target_tag,
                     "classifier": classifier_shorthand(classifier_select.value),
                     "negative_sample": negative_sample_size.value / 100,
-                    "test_fraction": test_size,
                     "accuracy": float(accuracy),
                     "baseline": float(baseline_accuracy),
                 }
@@ -778,7 +777,7 @@ def evaluate(
 ):
     _runs = get_run_history()
     # Compare against the immediately preceding run regardless of settings for now.
-    # Change this condition to require matching tag, embedding, and test_fraction
+    # Change this condition to require matching tag, embedding, and negative_sample
     # between _runs[-1] and _runs[-2] if only comparable runs should show an arrow.
     _compare_previous = len(_runs) > 1
     _previous = _runs[-2]["accuracy"] if _compare_previous else None
@@ -843,15 +842,13 @@ def run_history_table(get_run_history, mo, pl):
         [
             mo.md("""### Recent runs
             The table keeps your last 10 training runs so you can compare tags and classifiers.
-            For a fair comparison of classifiers, keep the tag, embedding model, negative
-            sampling, and test fraction the same.
-            Note: a higher reported accuracy on a different tag or test set does not necessarily mean a better classifier!
+            For a fair comparison of classifiers, keep the tag, embedding model, and negative
+            sampling the same.
+            Note: a higher reported accuracy on a different tag does not necessarily mean a better classifier!
             """),
             pl.DataFrame(list(reversed(_runs)))
             .with_columns(gain=pl.col.accuracy - pl.col.baseline)
-            .with_columns(
-                pl.col("test_fraction", "accuracy", "baseline", "gain").round(3)
-            )
+            .with_columns(pl.col("accuracy", "baseline", "gain").round(3))
             if _runs
             else mo.md("_No runs yet._"),
         ]
