@@ -324,8 +324,9 @@ def pick_md(mo):
     has **any** selected tag and **0** otherwise, and we fit the classifier on the embeddings.
     We split train/test **by book**, not by page: pages from the same book share a style,
     so testing on a book the model has seen would make it look better than it really is.
-    We then keep only a share of the pages **without** the selected tag(s) in the
-    **training** books (sampled at random within each book, so training keeps a mix of books).
+    Tagged pages **without** the selected tag(s) are the **negative examples**. By default
+    all of them are used (100%). Lowering **% negative examples to include** keeps only that share
+    of them in the **training** books (sampled at random within each book, so training keeps a mix of books).
     The test books keep every page, so the test reflects how rare the tag really is.
 
     ///
@@ -1045,7 +1046,7 @@ def exercises(mo):
     ## 🟢 ِExperiment!
 
     1. Try several tags. Which are easy to learn (`flag`? `bird`?) and which are hard (`rhyme`?)? Why might a *visual* model struggle with some tags?
-    2. Set the percent of negative examples to include to 100%, then try a smaller percent and retrain. Only the training pages are sampled; the test pages stay the same, so you can compare runs directly. What happens to accuracy and the number of tagged pages found for a rare tag? Is it doing better than the baseline?
+    2. Train with the default of 100% negative examples, then lower the percent and retrain. Only the training pages are sampled; the test pages stay the same, so you can compare runs directly. What happens to accuracy and the number of tagged pages found for a rare tag? Is it doing better than the baseline?
     3. Train the same tag with each classifier. Use the recent-runs table: which has the best accuracy? Do they make the same mistakes?
     4. Look at the false positives: are some of them pages that *should* have been tagged?
 
