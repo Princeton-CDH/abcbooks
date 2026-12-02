@@ -386,7 +386,7 @@ def controls(Enum, auto, mo, pl, tag_counts):
         100,
         step=5,
         value=100,
-        label="% negatives to retain",
+        label="% negative examples to include",
         show_value=True,
     )
     # fraction of books held out for testing
@@ -477,25 +477,18 @@ def train_button_control(
     # Page counts preview the sampled pool and its book split.
     if tag_select.value:
         _tagged_count = int(tag_flags_df["tagged"].sum())
-        _tag_report = (
-            f"{_tagged_count:,} pages have "
-            f"{'this tag' if len(tag_select.value) == 1 else 'these tags'}. {int(tagged_count) - int(_tagged_count):,} tagged pages don't have {'this tag' if len(tag_select.value) == 1 else 'these tags'}."
-        )
         _pooled_idx = sample_negatives(tag_flags_df, negative_sample_size)
         _train_count, _test_count = preview_split(_pooled_idx, tag_flags_df, test_size)
-        _negative_report = (
-            f"{len(_pooled_idx) - _tagged_count:,} negative samples selected"
+        _tag_report = (
+            f"{_tagged_count:,} pages with selected tag; "
+            f"{len(_pooled_idx) - _tagged_count:,} of "
+            f"{int(tagged_count) - _tagged_count:,} tagged pages without "
+            f"(≈{_train_count:,} train / {_test_count:,} test pages)"
         )
-        _test_report = f"≈{_test_count:,} test / {_train_count:,} train pages"
     else:
         _tag_report = ""
-        _negative_report = ""
-        _test_report = ""
     mo.vstack(
         [
-            mo.md(f"_{_tag_report}_")
-            if _tag_report
-            else mo.md("_Select at least one tag to get started!_"),
             mo.hstack(
                 [
                     tag_select,
@@ -505,19 +498,10 @@ def train_button_control(
                 justify="start",
                 wrap=True,
             ),
-            mo.hstack(
-                [
-                    mo.hstack(
-                        [
-                            negative_sample_size,
-                            mo.md(f"_{_negative_report}_") if _negative_report else "",
-                        ],
-                        justify="start",
-                    ),
-                    mo.md(f"_{_test_report}_"),
-                ],
-                justify="start",
-            ),
+            negative_sample_size,
+            mo.md(f"_{_tag_report}_")
+            if _tag_report
+            else mo.md("_Select at least one tag to get started!_"),
             train_button,
         ]
     )
