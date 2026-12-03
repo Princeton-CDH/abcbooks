@@ -324,8 +324,9 @@ def pick_md(mo):
     has **any** selected tag and **0** otherwise, and we fit the classifier on the embeddings.
     Tagged pages **without** the selected tag(s) are the **negative examples**. By default
     all of them are used (100%). Lowering **% negative examples to include** keeps only that
-    share of them, sampled within each book so both sets keep a mix of books. This happens
-    before splitting, so the test set has fewer negatives too: the tag is less rare there,
+    share of them, randomly sampled within each book using a fixed seed so both sets
+    keep a mix of books. This happens before splitting, so the test set has fewer
+    negatives too: the tag is less rare there,
     and "always guess no" scores lower. We then split train/test
     **by book**, not by page: pages from the same book share a style,
     so testing on a book the model has seen would make it look better than it really is.
@@ -436,8 +437,9 @@ def sampling_helpers(GroupShuffleSplit, pl):
             tag_flags_df.filter(~pl.col("tagged"))
             .group_by("book_id")
             .map_groups(
-                lambda _book: _book.head(
-                    max(1, round(_book.height * _share))  # at least one per book
+                lambda _book: _book.sample(
+                    n=max(1, round(_book.height * _share)),  # at least one per book
+                    seed=0,
                 )
             )
             .get_column("idx")
