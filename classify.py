@@ -848,19 +848,17 @@ def run_history_table(get_run_history, mo, pl):
             Note: a higher reported accuracy on a different tag does not necessarily mean a better classifier!
             """),
             # history stores fractions; display percentages to match the stats
-            pl.DataFrame(list(reversed(_runs)))
-            .with_columns(gain=(pl.col.accuracy - pl.col.baseline) * 100)
+            pl.DataFrame(list(reversed(_runs)))[["embedding", "tag", "classifier", "negative_sample", "accuracy"]]
+            # .with_columns(gain=(pl.col.accuracy - pl.col.baseline) * 100)
             .with_columns(
                 pl.format(
                     "{}%", (pl.col("negative_sample") * 100).round(0).cast(pl.Int64)
                 ),
-                *(
-                    pl.format("{}%", (pl.col(_c) * 100).round(1))
-                    for _c in ("accuracy", "baseline")
+                pl.format("{}%", (pl.col("accuracy") * 100).round(1)
                 ),
-                pl.when(pl.col.gain >= 0)
-                .then(pl.format("+{} pts", pl.col.gain.round(1)))
-                .otherwise(pl.format("{} pts", pl.col.gain.round(1))),
+                # pl.when(pl.col.gain >= 0)
+                # .then(pl.format("+{} pts", pl.col.gain.round(1)))
+                # .otherwise(pl.format("{} pts", pl.col.gain.round(1))),
             )
             if _runs
             else mo.md("_No runs yet._"),
