@@ -511,11 +511,6 @@ def train_button_control(
     return (train_button,)
 
 
-@app.cell
-def _():
-    return
-
-
 @app.cell(hide_code=True)
 def run_history(mo):
     # accuracy of recent training runs, for comparison across tags and classifiers
@@ -587,23 +582,23 @@ def train(
         [
             {
                 "Set": "Training",
-                "Pages": len(train_idx),
                 "Books": len(set(groups[train_idx])),
-                "With tag": _train_positive,
-                "Negatives included": _train_negative,
-                "Excluded by sampling": _pool_negative
-                - _train_negative
-                - _test_negative,
-                "Books with tag": _train_tag_books,
+                "Pages": len(train_idx),
+                "Pages with tag": _train_positive,
+                "Pages without tag": _train_negative,
+                # "Excluded by sampling": _pool_negative
+                # - _train_negative
+                # - _test_negative,
+                # "Books with tag": _train_tag_books,
             },
             {
                 "Set": "Testing (unseen books)",
-                "Pages": len(test_idx),
                 "Books": len(set(groups[test_idx])),
-                "With tag": _test_positive,
-                "Negatives included": _test_negative,
-                "Excluded by sampling": 0,
-                "Books with tag": _test_tag_books,
+                "Pages": len(test_idx),
+                "Pages with tag": _test_positive,
+                "Pages without tag": _test_negative,
+                # "Excluded by sampling": 0,
+                # "Books with tag": _test_tag_books,
             },
         ],
         label=f"Recorded tag: {target_tag}",
@@ -748,11 +743,6 @@ def train(
         test_idx,
         y,
     )
-
-
-@app.cell
-def _():
-    return
 
 
 @app.cell(hide_code=True)
