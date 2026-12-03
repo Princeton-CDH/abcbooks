@@ -513,11 +513,6 @@ def train_button_control(
     return (train_button,)
 
 
-@app.cell
-def _():
-    return
-
-
 @app.cell(hide_code=True)
 def run_history(mo):
     # accuracy of recent training runs, for comparison across tags and classifiers
