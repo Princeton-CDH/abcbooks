@@ -134,7 +134,7 @@ def _(embeddings_df, mo, page_tags_df, untagged_df):
     - [**DINOv2**](https://ai.meta.com/blog/dino-v2-computer-vision-self-supervised-learning/): This model was trained to look at the visual structure of images (shapes, textures, objects) without needing text instructions.
     - [**SigLIP**](https://huggingface.co/docs/transformers/model_doc/siglip): This model was trained to understand the relationship between images and language. It is specifically designed to align visual features with human words.
     """)
-    return (tagged_count,)
+    return
 
 
 @app.cell(hide_code=True)
@@ -468,7 +468,6 @@ def train_button_control(
     sample_negatives,
     tag_flags_df,
     tag_select,
-    tagged_count,
     test_size,
 ):
     # separate cell so the button is re-created (and enabled) when a tag is chosen;
@@ -485,10 +484,9 @@ def train_button_control(
         _pooled_idx = sample_negatives(tag_flags_df, negative_sample_size)
         _train_count, _test_count = preview_split(_pooled_idx, tag_flags_df, test_size)
         _tag_report = (
-            f"{_tagged_count:,} pages with selected tag; "
-            f"{len(_pooled_idx) - _tagged_count:,} of "
-            f"{int(tagged_count) - _tagged_count:,} tagged pages without "
-            f"(≈{_train_count:,} train / {_test_count:,} test pages)"
+            f"Your dataset currently includes "
+            f"**{_tagged_count:,}** pages with the selected {'tag' if len(tag_select.value) == 1 else 'tags'} and "
+            f"**{len(_pooled_idx) - _tagged_count:,}** tagged pages without the selected {'tag' if len(tag_select.value) == 1 else 'tags'}."
         )
     else:
         _tag_report = ""
@@ -511,6 +509,11 @@ def train_button_control(
         ]
     )
     return (train_button,)
+
+
+@app.cell
+def _():
+    return
 
 
 @app.cell(hide_code=True)
@@ -745,6 +748,11 @@ def train(
         test_idx,
         y,
     )
+
+
+@app.cell
+def _():
+    return
 
 
 @app.cell(hide_code=True)
