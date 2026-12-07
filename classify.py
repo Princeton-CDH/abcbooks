@@ -813,7 +813,7 @@ def evaluate(
         [
             mo.stat(
                 f"{accuracy:.1%}",
-                label=f"Accuracy of the Trained Model:",
+                label="Accuracy of the Trained Model:",
                 caption=f"{model_select.value} · "
                 + classifier_shorthand(classifier_select.value)
                 + (f" (prev. {_previous:.1%})" if _previous is not None else ""),
@@ -825,7 +825,7 @@ def evaluate(
             mo.stat(
                 f"{baseline_accuracy:.1%}",
                 label="Compare a Baseline:",
-                caption=f"if we always guess 'tag is not present'",
+                caption="if we always guess 'tag is not present'",
                 bordered=True,
             ),
             mo.stat(
