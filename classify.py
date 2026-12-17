@@ -794,6 +794,11 @@ def evaluate(
     _tagged = int((_actual == 1).sum())
     _extra = int(((preds == 1) & (_actual == 0)).sum())
     _suggested = int((preds == 1).sum())
+    recall = int(((preds == 1) & (y[test_idx] == 1)).sum()) / int(
+        (y[test_idx] == 1).sum()
+    )
+    precision = int(((preds == 1) & (y[test_idx] == 1)).sum()) / int((preds == 1).sum())
+    f1 = 2 * (precision * recall) / (precision + recall)
     _counts = mo.md(
         (
             f"- Found **{_found:,} of {_tagged:,}** test pages tagged `{target_tag}`."
@@ -802,10 +807,21 @@ def evaluate(
         )
         + f"\n- Suggested `{target_tag}` for **{_extra:,} other test pages** without that recorded tag."
         + f"\n- Suggested `{target_tag}` for **{_suggested:,} test pages total**."
-        + """\n/// details | ❗ Note...
+        + f"""\n/// details | ❗ Note...
 
     A suggestion without a recorded tag could be a bad prediction by the model, or it could be a page where that tag would be appropriate but no one has added it yet.
 
+    ///
+
+    /// details | ❓ How do these numbers relate to "precision", "recall", etc?
+
+    **Precision** and **recall** are common metrics used in classification tasks.
+
+    **Precision** looks at all of the results returned by the model as positive matches and tells you how many of those returned results are actually relevant matches. So, here, **precision** is the fraction of pages suggested by the model to have the given tag(s) that actually *are* tagged as such in the dataset. The current model achieved a **precision of {round(precision, 2)}**.
+
+    **Recall**, conversely, looks at all of the data that is a relevant match and tells you how many of those relevant matches the model successfully returned as a positive match. So, here, **recall** is the fraction of how many pages containing the given tag(s) were actually correctly identified by the model. The current model achieved a **recall of {round(recall, 2)}**.
+
+    The **F1 score** is often used in combination with precision and recall: it is the harmonic mean of the two metrics. Effectively, this means it is only possible to achieve a high F1 score (i.e., a score close to 1) if *both* precision and recall are also high. The current model achieved a **F1 score of {round(f1, 2)}**.
     ///"""
     )
 
